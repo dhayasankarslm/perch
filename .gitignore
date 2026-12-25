@@ -1,6 +1,31 @@
-node_modules
-dist
-target
-src-tauri/engine/*
-src-tauri/gen
-.engine-tmp
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+target/
+release/
+src-tauri/gen/
+
+# Downloaded by scripts/fetch-engine.mjs
+src-tauri/engine/
+.engine-tmp/
+
+# Local tools
+graphify-out/
+.claude/settings.local.json
+.vscode/
+.idea/
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+
+# Logs and system files
+*.log
+.DS_Store
+Thumbs.db

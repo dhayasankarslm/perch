@@ -1,152 +1,165 @@
 // The card you see before the phone is open: pair, wait, allow, or open.
 import { Minus } from "lucide-react"
 import { AnimatePresence, motion } from "motion/react"
-import { useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
+import { LoadingButton, Spinner } from "@/components/ui/loading-button"
 import { QRCode } from "@/components/ui/qr-code"
-import type { Found } from "@/lib/bridge"
-import { Buddy } from "./buddy"
-import { CaseDot, type Case } from "./case-color"
+import { SegmentedControl } from "@/components/ui/segmented-control"
+import { bridge, type Found } from "@/lib/bridge"
+import { PairCode } from "./pair-code"
 
-const Big = ({ children, ...p }: { children: ReactNode; onClick: () => void; disabled?: boolean }) => (
-  <button
-    type="button"
-    {...p}
-    className="h-16 w-full rounded-full bg-on text-2xl font-semibold text-case transition-transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-60"
-  >
-    {children}
-  </button>
+const EDGE = 20 // room around the card for its shadow
+const HOW = { qr: "Scan a QR code", code: "Type a code" }
+const STEPS = {
+  qr: ["Open Settings on your phone", "Go to Developer options, then Wireless debugging", "Tap Pair device with QR code and scan. The normal camera app won't work."],
+  code: ["Open Settings on your phone", "Go to Developer options, then Wireless debugging", "Tap Pair device with pairing code"],
+  lost: ["Open Settings, then About phone", "Tap Build number 7 times", "Go back. Developer options is now in Settings, often under System."],
+}
+
+const Title = ({ children }: { children: ReactNode }) => (
+  <h1 className="text-[26px] leading-tight font-medium text-balance">{children}</h1>
 )
-
+const Text = ({ children }: { children: ReactNode }) => <p className="text-[16px] leading-normal text-muted-foreground">{children}</p>
 const Quiet = ({ children, onClick }: { children: ReactNode; onClick: () => void }) => (
   <button
     type="button"
     onClick={onClick}
-    className="-mx-3 min-h-11 self-start rounded-full px-3 text-left text-base font-medium underline decoration-2 underline-offset-4 hover:bg-on/10"
+    className="-mx-2.5 h-9 self-start rounded-[10px] px-2.5 text-[15px] font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
   >
     {children}
   </button>
 )
-
-const Title = ({ children }: { children: ReactNode }) => (
-  <h1 className="text-[34px] leading-[1.02] font-semibold tracking-[-0.02em] text-balance">{children}</h1>
-)
-
-const Path = ({ steps }: { steps: string[] }) => (
-  <p className="text-[17px] leading-snug font-medium">
+const Steps = ({ steps }: { steps: string[] }) => (
+  <ol className="flex flex-col gap-2.5 text-[15px] leading-snug">
     {steps.map((s, i) => (
-      <span key={s}>
-        {i > 0 && <span className="opacity-60"> › </span>}
-        <span className="whitespace-nowrap">{s}</span>
-      </span>
+      <li key={s} className="flex gap-3">
+        <span className="grid size-6 shrink-0 place-items-center rounded-full bg-accent text-[13px] font-medium">{i + 1}</span>
+        <span className="pt-0.5">{s}</span>
+      </li>
     ))}
-  </p>
+  </ol>
 )
 
-export function Finder({
-  found, opening, problem, pairing, onOpen, onPair, onHide, next, onCase,
-}: {
+export function Finder({ found, opening, problem, pairing, onOpen, onPair, onPaired }: {
   found: Found | null
   opening: boolean
   problem: string | null
   pairing: boolean
   onOpen: (serial: string, name: string) => void
   onPair: (on: boolean) => void
-  onHide: () => void
-  next: Case
-  onCase: () => void
+  onPaired: (found: Found) => void
 }) {
+  const [how, setHow] = useState<keyof typeof HOW>("qr")
   const [lost, setLost] = useState(false)
-  const view = found?.state ?? "start"
+  const card = useRef<HTMLElement>(null)
+  const isNew = found?.state === "new"
+
+  // The window is exactly as big as the card
+  useEffect(() => {
+    const el = card.current!
+    const watch = new ResizeObserver(() => void bridge.resize(el.offsetWidth + 2 * EDGE, el.offsetHeight + 2 * EDGE))
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
 
   return (
     <motion.main
-      initial={{ opacity: 0, scale: 0.94 }}
-      animate={{ opacity: 1, scale: 1 }}
-      transition={{ type: "spring", bounce: 0.2, duration: 0.5 }}
+      ref={card}
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ type: "spring", bounce: 0.15, duration: 0.5 }}
       data-tauri-drag-region
-      className="case absolute inset-4 flex flex-col rounded-[52px] p-7"
+      className="absolute left-1/2 -ml-[180px] w-[360px] rounded-[28px] bg-background p-5 pb-6 text-foreground shadow-[0_6px_16px_rgb(0_0_0/0.24)]"
+      style={{ top: EDGE }}
     >
-      <header data-tauri-drag-region className="flex items-center gap-1">
-        <span data-tauri-drag-region className="mr-auto text-xl font-semibold">Perch</span>
-        <button type="button" onClick={onCase} title="Change case colour" aria-label="Change case colour" className="grid size-11 place-items-center rounded-full hover:bg-on/10">
-          <CaseDot color={next} />
-        </button>
-        <button type="button" onClick={onHide} title="Tuck away" aria-label="Tuck away" className="grid size-11 place-items-center rounded-full hover:bg-on/10">
-          <Minus className="size-5" strokeWidth={2.5} />
+      <header data-tauri-drag-region className="flex min-h-11 items-center justify-between">
+        {isNew ? (
+          <SegmentedControl label="How to pair" options={HOW} value={how} onChange={setHow} />
+        ) : (
+          <span className="pointer-events-none pl-1 text-[17px] font-medium">Perch</span>
+        )}
+        <button
+          type="button"
+          onClick={() => void bridge.hide()}
+          title="Hide Perch"
+          aria-label="Hide Perch"
+          className="grid size-9 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <Minus className="size-5" />
         </button>
       </header>
 
       <AnimatePresence mode="wait" initial={false}>
         <motion.section
-          key={view}
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -10 }}
-          transition={{ duration: 0.18 }}
-          className="flex min-h-0 flex-1 flex-col"
+          key={isNew ? how : (found?.state ?? "start")}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.14 }}
+          className="flex flex-col gap-3 px-1 pt-4"
           aria-live="polite"
         >
           {found === null && (
-            <>
-              <Buddy mood="asleep" />
+            <div className="flex items-center gap-3">
+              <Spinner className="size-6" />
               <Title>Looking around…</Title>
-            </>
+            </div>
           )}
 
-          {found?.state === "new" && (
+          {isNew && (
             <>
-              <div className="mx-auto my-auto rounded-[36px] bg-paper p-5 text-ink">
-                <QRCode value={found.qr} className="size-[204px]" />
-              </div>
-              <div className="flex flex-col gap-3">
-                <Title>Scan this with your phone</Title>
-                {lost ? (
-                  <Path steps={["Settings", "About phone", "tap Build number 7 times"]} />
-                ) : (
-                  <>
-                    <Path steps={["Settings", "Developer options", "Wireless debugging", "Pair with QR code"]} />
-                    <p className="text-[15px] leading-snug font-medium">Your phone's normal camera won't work.</p>
-                  </>
-                )}
-                <div className="flex flex-wrap items-center justify-between gap-x-3">
-                  <Quiet onClick={() => setLost(!lost)}>{lost ? "Got it, what's next?" : "No Developer options?"}</Quiet>
-                  {pairing && <Quiet onClick={() => onPair(false)}>Back</Quiet>}
+              {how === "qr" && (
+                <div className="mb-2 self-center">
+                  <QRCode value={found.qr} size={248} />
                 </div>
+              )}
+              <Title>{lost ? "Turn on Developer options" : how === "qr" ? "Connect your phone" : "Type the code"}</Title>
+              <Steps steps={STEPS[lost ? "lost" : how]} />
+              <div className="flex justify-between">
+                <Quiet onClick={() => setLost(!lost)}>{lost ? "Done, what's next?" : "No Developer options?"}</Quiet>
+                {pairing && <Quiet onClick={() => onPair(false)}>Cancel</Quiet>}
               </div>
+              {how === "code" && <PairCode onPaired={onPaired} />}
             </>
           )}
 
           {found?.state === "away" && (
-            <div className="min-h-0 flex-1 flex flex-col gap-4">
-              <Buddy mood="asleep" />
-              <Title>Looking for {found.name}…</Title>
-              <p className="text-[17px] leading-snug font-medium">
-                Is it on the same Wi-Fi? Check that <b className="font-semibold">Wireless debugging</b> is still on. Android
-                likes to switch it off. A cable works too.
-              </p>
+            <>
+              <div className="flex items-center gap-3">
+                <Spinner className="size-6 shrink-0" />
+                <Title>Looking for {found.name}…</Title>
+              </div>
+              <Text>
+                Put it on the same Wi-Fi and check that Wireless debugging is still on. Android likes to switch it off. A
+                cable works too.
+              </Text>
               <Quiet onClick={() => onPair(true)}>Pair a different phone</Quiet>
-            </div>
+            </>
           )}
 
           {found?.state === "ask" && (
-            <div className="min-h-0 flex-1 flex flex-col gap-4">
-              <Buddy mood="ask" />
+            <>
               <Title>Tap Allow on your phone</Title>
-              <p className="text-[17px] leading-snug font-medium">Tick “Always allow” and it won't ask again.</p>
-            </div>
+              <Text>Tick “Always allow” and it won't ask again.</Text>
+            </>
           )}
 
           {found?.state === "here" && (
-            <div className="min-h-0 flex-1 flex flex-col gap-6">
-              <Buddy mood="awake" />
+            <>
               <Title>{found.name} is here</Title>
-              <Big disabled={opening} onClick={() => onOpen(found.serial, found.name)}>
-                {opening ? "Opening…" : "Open"}
-              </Big>
-            </div>
+              <div className="mt-3">
+                <LoadingButton
+                  status={opening ? "pending" : "idle"}
+                  labels={{ idle: "Open", pending: "Opening…" }}
+                  onClick={() => onOpen(found.serial, found.name)}
+                />
+              </div>
+            </>
           )}
 
-          {problem && <p role="alert" className="mt-3 text-[15px] leading-snug font-medium select-text">{problem}</p>}
+          {problem && !(isNew && how === "code") && (
+            <p role="alert" className="text-[15px] leading-snug text-red-600 select-text">{problem}</p>
+          )}
         </motion.section>
       </AnimatePresence>
     </motion.main>

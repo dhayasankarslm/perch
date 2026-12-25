@@ -9,7 +9,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -126,6 +126,48 @@ fn connect_known(app: &App, services: &[adb::Service], ids: &[String]) {
     }
 }
 
+/// Remembers a phone that was just paired and waits for it to connect.
+fn meet(app: &App, id: &str) -> Result<Found, String> {
+    app.remember(id, None);
+    // The phone needs a moment to announce itself after pairing
+    for _ in 0..8 {
+        connect_known(app, &app.adb.services(), &[id.to_string()]);
+        if let Some(here) = ready(app, Some(id))? {
+            return Ok(here);
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    let name = app.phones.lock().unwrap()[0].name.clone();
+    Ok(Found::Away { name })
+}
+
+/// Pairs with the six digits from "Pair device with pairing code" on the phone.
+fn pair_with_code(app: &App, code: &str) -> Result<Found, String> {
+    if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("The code has 6 digits.".into());
+    }
+    let _one = app.scanning.lock().unwrap();
+    let qr_name = app.qr.lock().unwrap().name.clone();
+    // The phone only announces itself while the code is on its screen
+    for _ in 0..8 {
+        let mut waiting = app.adb.services();
+        waiting.retain(|s| s.kind == "_adb-tls-pairing._tcp" && s.name != qr_name);
+        waiting.dedup_by(|a, b| a.name == b.name);
+        match waiting.as_slice() {
+            [] => std::thread::sleep(Duration::from_millis(500)),
+            [phone] => {
+                let id = app
+                    .adb
+                    .pair(&phone.addr, code)
+                    .map_err(|_| "That code did not work. Close it on your phone, open it again and type the new one.")?;
+                return meet(app, &id);
+            }
+            _ => return Err("More than one phone is showing a code. Close it on the others.".into()),
+        }
+    }
+    Err("No phone found. Keep the code open on your phone, on the same Wi-Fi as this PC.".into())
+}
+
 fn look(app: &App, pairing: bool) -> Result<Found, String> {
     let _one = app.scanning.lock().unwrap();
     if !pairing {
@@ -150,17 +192,7 @@ fn look(app: &App, pairing: bool) -> Result<Found, String> {
         let done = app.adb.pair(&s.addr, &password);
         *app.qr.lock().unwrap() = Qr::new(); // a code is only good once
         let id = done.map_err(|_| "Pairing did not work. Scan the new code.".to_string())?;
-        app.remember(&id, None);
-        // The phone needs a moment to announce itself after pairing
-        for _ in 0..8 {
-            connect_known(app, &app.adb.services(), std::slice::from_ref(&id));
-            if let Some(here) = ready(app, Some(&id))? {
-                return Ok(here);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(500));
-        }
-        let name = app.phones.lock().unwrap()[0].name.clone();
-        return Ok(Found::Away { name });
+        return meet(app, &id);
     }
     if pairing {
         return Ok(Found::New { qr: app.qr.lock().unwrap().text() });
@@ -182,6 +214,12 @@ fn look(app: &App, pairing: bool) -> Result<Found, String> {
 async fn scan(app: Shared<'_>, pairing: bool) -> Result<Found, String> {
     let app = app.inner().clone();
     away(move || look(&app, pairing)).await
+}
+
+#[tauri::command]
+async fn pair_code(app: Shared<'_>, code: String) -> Result<Found, String> {
+    let app = app.inner().clone();
+    away(move || pair_with_code(&app, &code)).await
 }
 
 fn set_clipboard(text: String) {
@@ -395,7 +433,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|handle, _, _| show(handle)))
         .invoke_handler(tauri::generate_handler![
-            scan, open_phone, close_phone, send, type_text, paste, send_files, save_shot,
+            scan, pair_code, open_phone, close_phone, send, type_text, paste, send_files, save_shot,
             record_start, record_chunk, record_stop, show_saved
         ])
         .setup(|tauri_app| {
@@ -499,6 +537,17 @@ mod tests {
         assert!(matches!(look(&app, false).unwrap(), Found::Away { name } if name == "Fake Pixel"));
         fs::write(fake.join("paired"), "").unwrap();
         assert!(matches!(look(&app, false).unwrap(), Found::Here { .. }));
+
+        // Pair again, this time by typing the code from the phone
+        for f in ["paired", "connected", "scan"] {
+            let _ = fs::remove_file(fake.join(f));
+        }
+        assert!(pair_with_code(&app, "12345").is_err());
+        assert!(pair_with_code(&app, "123456").err().unwrap().starts_with("No phone found"));
+        fs::write(fake.join("scan"), "adb-FAKE-code").unwrap();
+        fs::write(fake.join("pass"), "123456").unwrap();
+        assert!(pair_with_code(&app, "654321").err().unwrap().starts_with("That code did not work"));
+        assert!(matches!(pair_with_code(&app, "123456").unwrap(), Found::Here { name, .. } if name == "Fake Pixel"));
 
         // "Pair a different phone" shows a code even though one is connected
         assert!(matches!(look(&app, true).unwrap(), Found::New { .. }));

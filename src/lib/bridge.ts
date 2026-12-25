@@ -1,7 +1,7 @@
 // Everything the window asks the Rust side to do.
 import { Channel, invoke, isTauri } from "@tauri-apps/api/core"
 import { getCurrentWebview } from "@tauri-apps/api/webview"
-import { currentMonitor, getCurrentWindow, LogicalSize } from "@tauri-apps/api/window"
+import { currentMonitor, getCurrentWindow, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window"
 
 export type Found =
   | { state: "new"; qr: string }
@@ -19,6 +19,8 @@ export type Msg =
 
 export interface Bridge {
   scan(pairing: boolean): Promise<Found>
+  /** Pairs with the six digits the phone shows. Rejects with a message for the person. */
+  pairCode(code: string): Promise<Found>
   open(serial: string, name: string, onVideo: (b: ArrayBuffer) => void, onAudio: (b: ArrayBuffer) => void): Promise<void>
   close(): Promise<void>
   send(msg: Msg): Promise<void>
@@ -31,7 +33,13 @@ export interface Bridge {
   recordStop(): Promise<void>
   showSaved(): Promise<void>
   hide(): Promise<void>
-  resize(w: number, h: number): Promise<void>
+  /**
+   * Keeps the top centre in place. With `shift`, keeps the bottom instead and moves the right side by that much.
+   * Never leaves the screen.
+   */
+  resize(w: number, h: number, shift?: number): Promise<void>
+  /** Stay above other windows. */
+  float(on: boolean): Promise<void>
   /** Usable screen area, in CSS pixels. */
   screen(): Promise<{ w: number; h: number }>
   startResize(): void
@@ -43,8 +51,10 @@ const later = (p: Promise<() => void>) => () => void p.then((off) => off())
 
 function real(): Bridge {
   const win = getCurrentWindow()
+  let resizing: Promise<unknown> = Promise.resolve()
   return {
     scan: (pairing) => invoke("scan", { pairing }),
+    pairCode: (code) => invoke("pair_code", { code }),
     open: (serial, name, onVideo, onAudio) =>
       invoke("open_phone", { serial, name, video: new Channel<ArrayBuffer>(onVideo), audio: new Channel<ArrayBuffer>(onAudio) }),
     close: () => invoke("close_phone"),
@@ -58,7 +68,29 @@ function real(): Bridge {
     recordStop: () => invoke("record_stop"),
     showSaved: () => invoke("show_saved"),
     hide: () => win.close(), // the Rust side turns this into "tuck into the tray"
-    resize: (w, h) => win.setSize(new LogicalSize(Math.round(w), Math.round(h))),
+    resize(w, h, shift) {
+      const place = async () => {
+        const [m, at, now] = await Promise.all([currentMonitor(), win.outerPosition(), win.outerSize()])
+        const f = m?.scaleFactor ?? devicePixelRatio
+        const nw = Math.round(w * f)
+        const nh = Math.round(h * f)
+        let x = shift === undefined ? at.x + (now.width - nw) / 2 : at.x + now.width + shift * f - nw
+        let y = shift === undefined ? at.y : at.y + now.height - nh
+        if (m) {
+          const { position: p, size: s } = m.workArea
+          x = Math.max(p.x, Math.min(x, p.x + s.width - nw))
+          y = Math.max(p.y, Math.min(y, p.y + s.height - nh))
+        }
+        await Promise.all([
+          win.setPosition(new PhysicalPosition(Math.round(x), Math.round(y))),
+          win.setSize(new PhysicalSize(nw, nh)),
+        ])
+      }
+      const done = resizing.then(place) // one at a time, each starts from where the last one ended
+      resizing = done.catch(() => {})
+      return done
+    },
+    float: (on) => win.setAlwaysOnTop(on),
     async screen() {
       const m = await currentMonitor()
       if (!m) return { w: screen.availWidth, h: screen.availHeight }

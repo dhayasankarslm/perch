@@ -14,6 +14,12 @@ export function pretend(): Bridge {
   const note = async (what: string, v?: unknown) => void log.push([what, v])
   return {
     scan: async (pairing) => (pairing ? states.new : (states[q.get("state") ?? "new"] ?? states.new)),
+    async pairCode(code) {
+      await new Promise((r) => setTimeout(r, 900))
+      if (code !== "123456") throw "That code did not work. Close it on your phone, open it again and type the new one."
+      q.set("state", "here")
+      return states.here
+    },
     async open(_s, _n, onVideo) {
       await new Promise((r) => setTimeout(r, 400))
       if (q.has("fail")) throw "The phone did not start sharing in time."
@@ -41,7 +47,8 @@ export function pretend(): Bridge {
     recordStop: () => note("recStop"),
     showSaved: () => note("showSaved"),
     hide: () => note("hide"),
-    resize: (w, h) => note("resize", [w, h]),
+    resize: (w, h, shift) => note("resize", [w, h, shift]),
+    float: (on) => note("float", on),
     screen: async () => ({ w: innerWidth, h: innerHeight }),
     startResize: () => {},
     onVisible: () => () => {},

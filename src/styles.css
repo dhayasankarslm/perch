@@ -3,50 +3,33 @@
 
 @theme {
   --font-sans: "Gabarito Variable", system-ui, sans-serif;
-  --color-ink: #17161a;
-  --color-paper: #ffffff;
-  --color-live: #3ecf6e;
-  --color-rec: #ff4d3d;
-  --color-case: var(--case);
-  --color-on: var(--on);
+  --color-background: #fff;
+  --color-foreground: #171717;
+  --color-primary: #171717;
+  --color-primary-foreground: #fafafa;
+  --color-muted-foreground: #63635e;
+  --color-accent: #efefed;
+  --color-border: #e2e2df;
+  --color-destructive: #d6322c;
+  --color-live: #23a559;
+  --color-focus: #4568ff;
 }
-
-/* The case. One flat colour, picked by the person. --on is always readable on it. */
-:root { --case: #ffc93c; --on: #17161a; }
-[data-case="tomato"] { --case: #ff7057; --on: #17161a; }
-[data-case="sky"] { --case: #7cc4ff; --on: #17161a; }
-[data-case="leaf"] { --case: #93cf7a; --on: #17161a; }
-[data-case="night"] { --case: #35333b; --on: #f6f4ef; }
 
 html, body, #root { height: 100%; }
 body {
   margin: 0;
   overflow: hidden;
   background: transparent;
-  color: var(--on);
+  color: var(--color-foreground);
   font-family: var(--font-sans);
   user-select: none;
   -webkit-user-select: none;
 }
 button { cursor: default; }
-:focus-visible { outline: 3px solid var(--on); outline-offset: 3px; }
-.island :focus-visible { outline-color: #fff; outline-offset: -2px; }
+:where(button):focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
 
-/* Soft moulded edge, so the case reads as an object and not a flat panel */
-.case {
-  background: var(--case);
-  box-shadow:
-    inset 0 2px 0 rgb(255 255 255 / 0.35),
-    inset 0 -3px 0 rgb(0 0 0 / 0.12),
-    0 6px 14px rgb(0 0 0 / 0.22);
-  transition: background-color 0.35s;
-}
-.side {
-  background: var(--case);
-  box-shadow: inset -2px 0 0 rgb(0 0 0 / 0.16), inset 0 2px 0 rgb(255 255 255 / 0.3);
-  transition: background-color 0.35s, translate 0.12s;
-}
-button:active > .side { translate: -2px 0; }
+.caret { animation: caret 1.06s step-end infinite; }
+@keyframes caret { 50% { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

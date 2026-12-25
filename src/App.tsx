@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState } from "react"
-import { useCase } from "@/components/case-color"
+import { useEffect, useState } from "react"
 import { Finder } from "@/components/finder"
 import { Phone } from "@/components/phone"
 import { bridge, type Found } from "@/lib/bridge"
 
-const CARD = { w: 400, h: 620 }
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export function App() {
@@ -14,8 +12,6 @@ export function App() {
   const [live, setLive] = useState(false)
   const [visible, setVisible] = useState(true)
   const [problem, setProblem] = useState<string | null>(null)
-  const { next, change } = useCase()
-  const wasLive = useRef(false)
 
   useEffect(
     () =>
@@ -50,10 +46,6 @@ export function App() {
   useEffect(() => {
     if (!open) setLive(false)
   }, [open])
-  useEffect(() => {
-    if (wasLive.current && !live) void bridge.resize(CARD.w, CARD.h)
-    wasLive.current = live
-  }, [live])
 
   return (
     <>
@@ -63,12 +55,14 @@ export function App() {
           opening={!!open}
           problem={problem}
           pairing={pairing}
-          next={next}
-          onCase={change}
-          onHide={() => void bridge.hide()}
           onPair={(on) => {
             setFound(null)
             setPairing(on)
+          }}
+          onPaired={(f) => {
+            setProblem(null)
+            setFound(f)
+            setPairing(false)
           }}
           onOpen={(serial, name) => {
             setProblem(null)
@@ -79,8 +73,6 @@ export function App() {
       {open && (
         <Phone
           {...open}
-          next={next}
-          onCase={change}
           onReady={() => setLive(true)}
           onClosed={(p) => {
             setProblem(p ?? null)

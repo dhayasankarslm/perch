@@ -1,0 +1,6 @@
+node_modules
+dist
+target
+src-tauri/engine/*
+src-tauri/gen
+.engine-tmp
